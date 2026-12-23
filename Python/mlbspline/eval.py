@@ -1,4 +1,4 @@
-from scipy.interpolate import splev
+from scipy.interpolate import BSpline
 import numpy as np
 import logging
 
@@ -52,13 +52,12 @@ def evalMultivarSpline(spd, x, der=None, allowExtrapolations=True):
         # Wrap xi if necessary
         if not isinstance(xi, np.ndarray):
             xi = np.asarray([xi])
-        tck = _getNextSpline(di, dimCt, spd, y)
-        # ext = 0 means extrapolations are calculated, where ext=1 means that values of x
-        # that fall outside the knot range will return 0 as the value.  This is cleaned up later,
-        # as we want to return numpy.nan instead, but some cycles may be saved, as presumably the
-        # underlying code will not bother to perform the calculations (may want to test this
-        # presumption at some point if this function requires optimization).
-        y = np.array(splev(xi, tck, der=der[di], ext=0 if allowExtrapolations else 1))
+        t, c, k = _getNextSpline(di, dimCt, spd, y)
+        # BSpline rather than splev: the FITPACK routine behind splev derivatives (splder.f) has room for
+        # only 6 basis values, so it silently returns noisy results when degree - der > 5 (first
+        # temperature derivative of the ice V and VI splines, which are degree 7 in temperature).
+        # Extrapolated values are always calculated here and, if not wanted, replaced by numpy.nan below.
+        y = BSpline(t, c, k, extrapolate=True, axis=-1)(xi, nu=der[di])
     # Need to rearrange back to original order and shape
     out = _getNextSpline(-1, dimCt, spd, y)[1]
     if not allowExtrapolations:
@@ -77,15 +76,17 @@ def _getNextSpline(dimIdx, dimCt, spd, coefs):
     :param dimCt:   The number of dimensions
     :param spd:     The spline being evaluated
     :param coefs:   The coefficients for this dimension - for this outermost dim, this is just the coefs from the spline
-                    Otherwise, this is the output from the last call to interp.splev
-    :return:        The [t,c,k] spline representation for the next dimension (see splev documentation),
+                    Otherwise, this is the output from the last BSpline evaluation
+    :return:        The [t,c,k] spline representation for the next dimension (see scipy BSpline documentation),
                     where t represents the knots, c the coefficients, and k the order
     """
     li = dimCt - 1
     if li != dimIdx:
         coefs = np.moveaxis(coefs, li, 0)
     t = spd['knots'][dimIdx]
-    k = spd['order'][dimIdx] - 1  # Scipy wants the degree, not the order (MatLab gives the orders)
+    # Scipy wants the degree, not the order (MatLab gives the orders), and as a plain int:
+    # splines read straight from a .mat file may hold it as a size-1 array
+    k = int(np.asarray(spd['order'][dimIdx]).item()) - 1
     return [t, coefs, k]
 
 def _isExtrapolation(knots, x):

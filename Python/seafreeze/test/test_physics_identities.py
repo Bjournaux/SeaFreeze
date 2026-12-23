@@ -58,6 +58,30 @@ def test_helmholtz_A_equals_G_minus_PV(material):
     _close(o['A'], o['G'] - P * 1e6 / o['rho'], f'{material}: A != G - P/rho')
 
 
+@pytest.mark.parametrize('material', SOLIDS)
+def test_entropy_and_volume_are_derivatives_of_G(material):
+    """S = -dG/dT, Cp = T dS/dT and alpha = -(drho/dT)/rho by central differences.
+
+    The other identities reuse the same dG/dT, so they still hold when that
+    derivative is wrong; this one compares separate evaluations of the spline."""
+    axes = GOLDEN_AXES[material]
+    P = np.asarray(axes['P'], float); T = np.asarray(axes['T'], float)
+    # Many temperatures per case: an error in the derivative varies with T
+    T = np.linspace(T[0], T[-1], 41)
+    h = 0.05
+
+    def at(temps):
+        PT = np.empty(2, object); PT[0] = P; PT[1] = temps
+        return vars(sf.getProp(PT, material))
+
+    o, lo, hi = at(T), at(T - h), at(T + h)
+    ddT = lambda name: (hi[name] - lo[name]) / (2 * h)
+    np.testing.assert_allclose(o['S'], -ddT('G'), rtol=1e-6, err_msg=f'{material}: S != -dG/dT')
+    np.testing.assert_allclose(T * ddT('S'), o['Cp'], rtol=1e-5, err_msg=f'{material}: T dS/dT != Cp')
+    np.testing.assert_allclose(o['alpha'], -ddT('rho') / o['rho'], rtol=1e-4,
+                               err_msg=f'{material}: alpha != -dln(rho)/dT')
+
+
 @pytest.mark.parametrize('material', MATERIALS)
 def test_internal_energy_U_equals_H_minus_PV(material):
     o, P, T = _grid(material)
