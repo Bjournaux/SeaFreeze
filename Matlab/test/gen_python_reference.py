@@ -14,7 +14,7 @@ resolvable (this script prepends it to sys.path automatically).
 Notes on expected agreement with the MATLAB implementation:
   * For pure phases (Ih, II, III, V, VI, VII_X_French, water1, water_IAPWS95)
     the math is identical; any small numerical differences come from the
-    spline evaluators (scipy splev vs. MATLAB fnval) and from any
+    spline evaluators (scipy BSpline vs. MATLAB fnval) and from any
     Bform->LBF representation mismatch between the two .mat files.
   * For NaClaq, MATLAB now prepends m=cutoff (2e-4) to match Python's
     convention, so apparent quantities (Cpa, Va, Vex, phi, aw) and the
@@ -34,27 +34,6 @@ ROOT = os.path.normpath(os.path.join(HERE, '..', '..'))
 sys.path.insert(0, os.path.join(ROOT, 'Python'))
 
 from seafreeze import seafreeze as sf  # noqa: E402
-from mlbspline import load as mlb_load  # noqa: E402
-from lbftd import evalGibbs as eg  # noqa: E402
-
-
-def direct_getProp(PTm, phase, tdv_names):
-    """Bypass sf.getProp to avoid its shear/Vp/Vs block (broken under numpy 2.x)
-    and to keep outputs as plain ndarrays. Mirrors the core of sf.getProp:
-    load the spline, attach MW/nu as needed, and call the grid/scatter
-    evaluator directly.
-    """
-    pd = sf.phases[phase]
-    sp = mlb_load.loadSpline(sf.defpath, pd.sp_name)
-    # For solute TDVs (mus, Vm, Cpm, gam, ...) MW must be [MW_solvent, MW_solute].
-    if pd.nu is not None:
-        sp['MW'] = np.array([sf.mH2O_kgmol, pd.MW])
-        sp['nu'] = pd.nu
-    elif pd.MW is not None:
-        sp['MW'] = np.atleast_1d(pd.MW)
-    is_scatter = sf._is_scatter(PTm)
-    fn = eg.evalSolutionGibbsScatter if is_scatter else eg.evalSolutionGibbsGrid
-    return fn(sp, PTm, *tdv_names, allowExtrapolations=False)
 
 
 def grid(P, T, m=None):
@@ -94,7 +73,7 @@ def collect(out, names):
 
 
 def add_case(cases, label, phase, PTm, names, extras):
-    out = direct_getProp(PTm, phase, names)
+    out = sf.getProp(PTm, phase, sf.defpath, *names)
     d = collect(out, names)
     d.update(extras)
     d['phase'] = phase  # store phase explicitly so the MATLAB test
